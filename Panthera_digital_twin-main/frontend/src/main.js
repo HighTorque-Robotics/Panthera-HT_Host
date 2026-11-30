@@ -968,7 +968,7 @@ class DigitalTwinApp {
         }
 
         // Try fixed TCP/tool frames first. Avoid finger links because they move when the gripper opens.
-        for (const name of ['tool_link', 'tcp_link', 'ee_link', 'link6', 'Link_6', 'Link6', 'link_6']) {
+        for (const name of ['gripper_center_link', 'tool_link', 'tcp_link', 'ee_link', 'link6', 'Link_6', 'Link6', 'link_6']) {
             const link = this.currentModel.links.get(name);
             if (link && link.threeObject) return link;
         }

@@ -73,7 +73,7 @@ export class JointControlsUI {
     }
 
     isFingerJointName(name) {
-        return name === 'L_finger' || name === 'R_finger';
+        return ['L_finger', 'R_finger', 'gripper_L_joint', 'gripper_R_joint'].includes(name);
     }
 
     createGripperJoint() {
@@ -127,6 +127,14 @@ export class JointControlsUI {
         if (!model) return;
 
         if (this.isGripperName(jointName)) {
+            if (model.joints.has('gripper_L_joint')) {
+                const { min, max } = this.gripperUiLimits;
+                const opening = Math.max(0, Math.min(1, (value - min) / (max - min || 1)));
+                const distance = 0.041 * (1 - opening);
+                ModelLoaderFactory.setJointAngle(model, 'gripper_L_joint', -distance, true);
+                ModelLoaderFactory.setJointAngle(model, 'gripper_R_joint', distance, true);
+                return;
+            }
             const fingerPos = this.gripperToFingerPosition(value);
             for (const name of ['L_finger', 'R_finger']) {
                 if (model.getJoint?.(name)) {
@@ -325,6 +333,21 @@ export class JointControlsUI {
      * Setup joint controls
      */
     setupJointControls(model, robotConfig = null) {
+        if (model?.joints.has('gripper_L_joint')) {
+            const gripper = robotConfig?.joints?.find(joint => joint.kind === 'gripper');
+            this.gripperUiLimits = { min: gripper?.min ?? 0, max: gripper?.max ?? 2 };
+            if (!robotConfig) {
+                // Physical finger joints are driven by one virtual gripper control.
+                robotConfig = { joints: Array.from({ length: 6 }, (_, index) => {
+                    const name = `joint${index + 1}`;
+                    const joint = model.joints.get(name);
+                    return { name, index, min: joint.limits.lower, max: joint.limits.upper, kind: 'arm' };
+                }).concat({ name: 'gripper', index: 6, min: 0, max: 2, kind: 'gripper' }) };
+                this.setupJointControls(model, robotConfig);
+                this.applyOfflineZeroState(model);
+                return;
+            }
+        }
         const container = document.getElementById('joint-controls');
         if (!container) return;
 

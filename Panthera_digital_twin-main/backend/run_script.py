@@ -14,6 +14,7 @@ import sys
 import os
 import types
 import argparse
+import tokenize
 
 BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS_DIR = os.path.normpath(os.path.join(
@@ -23,9 +24,14 @@ sys.path.insert(0, BACKEND_DIR)
 sys.path.insert(0, SCRIPTS_DIR)
 
 
-def run_demo(script_name):
+def run_demo(script_name, config_path=None):
     """Run script with PantheraSim, pushing state to backend via HTTP."""
-    from panthera_sim import PantheraSim
+    from panthera_sim import PantheraSim as BasePantheraSim
+
+    class PantheraSim(BasePantheraSim):
+        def __init__(self, *args, **kwargs):
+            # Example scripts may pass legacy paths; use the backend's active profile.
+            super().__init__(config_path)
 
     panthera_lib = types.ModuleType('Panthera_lib')
     panthera_lib.Panthera = PantheraSim
@@ -75,7 +81,7 @@ def _execute_script(script_name, mode_label="Panthera"):
     print("Press Ctrl+C to stop.")
     print()
 
-    with open(script_path) as f:
+    with tokenize.open(script_path) as f:
         code = compile(f.read(), script_path, 'exec')
 
     exec_globals = {'__name__': '__main__', '__file__': script_path}
@@ -98,6 +104,6 @@ if __name__ == '__main__':
         sys.exit(1)
 
     if args.demo or not args.config:
-        run_demo(args.script)
+        run_demo(args.script, args.config)
     else:
         run_real(args.config, args.script)

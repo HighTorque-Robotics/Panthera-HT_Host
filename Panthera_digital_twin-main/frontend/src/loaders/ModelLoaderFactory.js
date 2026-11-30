@@ -119,6 +119,15 @@ export class ModelLoaderFactory {
      * @param {File} file - Original file object (optional)
      */
     static async loadURDF(content, fileName, fileMap = null, file = null) {
+        if (content.includes('package://Panthera-HT_description_V1.1.0/')) {
+            // Animate fingers only in the browser copy; keep the control URDF six-DOF.
+            const xml = new DOMParser().parseFromString(content, 'text/xml');
+            for (const name of ['gripper_L_joint', 'gripper_R_joint']) {
+                const joint = xml.querySelector(`joint[name="${name}"]`);
+                if (joint) joint.setAttribute('type', 'prismatic');
+            }
+            content = new XMLSerializer().serializeToString(xml);
+        }
         // Dynamically import urdf-loader
         let URDFLoader;
         try {

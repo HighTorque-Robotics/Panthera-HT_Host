@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+/Panthera_digital_twin-main/backend/logs/
+node_modules/
+/.vscode/

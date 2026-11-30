@@ -550,6 +550,11 @@ export class FileHandler {
      */
     async loadFromServer(_baseUrl, fileList) {
         try {
+            // Accept file lists from older Windows backends as well.
+            fileList = Object.fromEntries(Object.entries(fileList).map(([path, url]) => [
+                path.replace(/\\/g, '/'),
+                url.replace(/\\/g, '/')
+            ]));
             // Clear existing file map
             this.fileMap.clear();
 

@@ -39,6 +39,8 @@
 
 ### 1. 准备环境
 
+#### Ubuntu 平台安装方式
+
 使用 Ubuntu20/22/24，并提前安装 Miniconda 或 Anaconda。
 
 先给脚本执行权限：
@@ -68,6 +70,65 @@ npm audit fix --force
 
 `./install.sh` 只安装数字孪生相关依赖，并构建前端页面；`./install_oneclick.sh` 会自动创建/更新 `panthera` 环境，安装机械臂 SDK 和数字孪生依赖。
 
+#### Windows 平台安装方式
+
+先按照 Windows 版机械臂 SDK 的说明配置好基本 `panthera` Conda 环境，确认在该环境中运行 SDK 的 `0_robot_get_state.py` 能正常读取真机状态。该环境应已执行过 Windows 版电机 SDK 的安装且验证通过。
+
+然后在 PowerShell 中进入本仓库根目录，手动安装上位机依赖：
+
+```powershell
+# 替换为实际 Host 仓库目录
+cd "..\path\to\Panthera-HT_Host"
+conda activate panthera
+
+# 安装后端依赖
+python -m pip install -r .\Panthera_digital_twin-main\backend\requirements.txt
+
+# 安装 Node.js/npm（已有可用版本可跳过）
+conda install -n panthera -c conda-forge nodejs -y
+
+# 安装前端依赖并构建页面
+cd .\Panthera_digital_twin-main\frontend
+npm.cmd install
+npm.cmd run build
+cd ..\..
+```
+
+真机模式使用本仓库的 `panthera_python/robot_param/Follower.yaml`，其中 `robot` 下需同时包含 `name` 和 `robot_name`。其引用的 `motor_param/6dof_Panthera_params_follower.yaml` 中，串口类型应为 `Serial_Type: "COM"`，并将 `Serial_Ports: ["COM7"]` 改为通信板的实际端口。
+
+安装完成后，按下方[启动后端](#3-启动后端)中的 Windows 步骤运行，再访问 `http://localhost:5000`，无需单独启动前端开发服务器。
+
+#### Ubuntu 与 Windows 平台切换
+
+两边都已配置好 `panthera` 环境、对应平台的机械臂 SDK 和本 Host 项目的依赖后，使用同一台机械臂切换平台时，主要修改 `panthera_python/robot_param/motor_param/6dof_Panthera_params_follower.yaml` 中 `robot` 下的串口配置。
+
+Windows（将 `COM7` 替换为通信板的实际端口）：
+
+```yaml
+  Serial_Type: "COM"
+  Serial_Ports: ["COM7"]
+```
+
+Ubuntu（无需设置 `Serial_Ports`，从 Windows 切换时请注释原有的该项）：
+
+```yaml
+  Serial_Type: "/dev/ttyACM"
+```
+
+Ubuntu 还需确保当前用户有串口访问权限。修改配置后重启后端；Windows 在 `backend` 目录运行 `python app.py`，Ubuntu 可在仓库根目录运行 `./backend.sh`。
+
+如果两平台共用同一份项目目录，`node_modules` 中的原生组件不能跨平台复用，切换后需在 `Panthera_digital_twin-main/frontend` 目录重新安装并构建前端：
+
+```text
+# Windows PowerShell
+npm.cmd install
+npm.cmd run build
+
+# Ubuntu
+npm install
+npm run build
+```
+
 ### 2. 确认真机连接
 
 启动前请确认：
@@ -78,6 +139,8 @@ npm audit fix --force
 - 在panthera环境中运行`0_robot_get_state.py`可以正常读取状态
 
 ### 3. 启动后端
+
+#### Ubuntu
 
 新开一个终端，启动真机后端，默认使用本机5000端口，然后机械臂关节会处于锁死状态：
 
@@ -95,6 +158,22 @@ npm audit fix --force
 
 ```bash
 ./backend.sh --demo
+```
+
+#### Windows
+
+在 PowerShell 中进入仓库根目录，激活 `panthera` 环境后进入 `backend` 目录，使用 Python 启动，无需运行 `.sh` 脚本：
+
+```powershell
+conda activate panthera
+cd .\Panthera_digital_twin-main\backend
+python app.py
+```
+
+默认加载本仓库的 `panthera_python/robot_param/Follower.yaml`，以真机模式运行，端口为 `5000`。如需 Demo 模式，先停止真机后端，再在同一目录运行：
+
+```powershell
+python app.py --demo
 ```
 
 ### 4. 打开页面

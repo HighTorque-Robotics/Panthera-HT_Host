@@ -69,13 +69,13 @@ class PantheraSim:
         if config_path is None:
             script_dir = os.path.dirname(os.path.abspath(__file__))
             config_path = os.path.normpath(
-                os.path.join(script_dir, "..", "robot_param", "xlb.yaml"))
+                os.path.join(script_dir, "..", "..", "panthera_python", "robot_param", "Follower.yaml"))
 
         self.config_dir = os.path.dirname(os.path.abspath(config_path))
         print(f"[PantheraSim] config_path = {config_path}")
 
         # ── load YAML ───────────────────────────────────────────────────
-        with open(config_path, 'r') as f:
+        with open(config_path, 'r', encoding='utf-8') as f:
             self.config = yaml.safe_load(f)
         print(f"[PantheraSim] Config loaded: {self.config.get('robot', {}).get('name', 'unknown')}")
 
@@ -322,12 +322,13 @@ class PantheraSim:
                 q[idx] = joint_angles[i]
         pin.forwardKinematics(self.model, self.data, q)
         pin.updateFramePlacements(self.model, self.data)
-        last_name = self.joint_names[-1]
-        last_jid = self.model.getJointId(last_name)
-        T_last = self.data.oMi[last_jid]
-        tool_offset = np.array([0.165, 0.0, 0.0])
-        position = T_last.translation + T_last.rotation.dot(tool_offset)
-        rotation = T_last.rotation.copy()
+        end_frame_name = self.config.get('urdf', {}).get('end_effector_link', 'gripper_center_link')
+        if not self.model.existFrame(end_frame_name):
+            raise RuntimeError(f"End-effector frame '{end_frame_name}' is missing from the loaded URDF")
+        frame_id = self.model.getFrameId(end_frame_name)
+        pose = self.data.oMf[frame_id]
+        position = pose.translation.copy()
+        rotation = pose.rotation.copy()
         T = np.eye(4)
         T[:3, :3] = rotation
         T[:3, 3] = position
@@ -336,6 +337,23 @@ class PantheraSim:
                 'transform': T,
                 'joint_angles': np.asarray(joint_angles)}
 
+    def get_jacobian(self, joint_angles=None):
+        if self.model is None:
+            return None
+        angles = np.asarray(self._pos if joint_angles is None else joint_angles)
+        q = np.zeros(self.model.nq)
+        for i, name in enumerate(self.joint_names):
+            q[self.model.joints[self.model.getJointId(name)].idx_q] = angles[i]
+        pin.forwardKinematics(self.model, self.data, q)
+        pin.updateFramePlacements(self.model, self.data)
+        frame_name = self.config.get('urdf', {}).get('end_effector_link', 'gripper_center_link')
+        frame_id = self.model.getFrameId(frame_name)
+        full = pin.computeFrameJacobian(self.model, self.data, q, frame_id, pin.LOCAL_WORLD_ALIGNED)
+        return np.column_stack([
+            full[:, self.model.joints[self.model.getJointId(name)].idx_v]
+            for name in self.joint_names
+        ])
+
     def inverse_kinematics(self, target_position, target_rotation=None,
                            init_q=None, max_iter=1000, eps=1e-3, damping=1e-2,
                            adaptive_damping=True, multi_init=True, num_attempts=8):
@@ -343,9 +361,12 @@ class PantheraSim:
             return None
         if target_rotation is None:
             target_rotation = np.eye(3)
-        tool_offset = np.array([0.165, 0.0, 0.0])
-        last_joint_target = np.array(target_position) - np.array(target_rotation).dot(tool_offset)
-        oMdes = pin.SE3(np.array(target_rotation), last_joint_target)
+        end_frame_name = self.config.get('urdf', {}).get('end_effector_link', 'gripper_center_link')
+        frame_id = self.model.getFrameId(end_frame_name)
+        frame_offset = self.model.frames[frame_id].placement
+        frame_rotation = np.array(target_rotation) @ frame_offset.rotation.T
+        last_joint_target = np.array(target_position) - frame_rotation @ frame_offset.translation
+        oMdes = pin.SE3(frame_rotation, last_joint_target)
         if init_q is None:
             init_q = self._pos.copy()
         q = np.zeros(self.model.nq)

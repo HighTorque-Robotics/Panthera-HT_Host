@@ -9,13 +9,13 @@ robot:
       CANport_num: 1
       CANport:
         CANport_1:
-          serial_id: 1
+          serial_id: 2
           motor_num: 1
           motor:
             motor1:
-              type: "5047_36"
+              type: "General"  # 7507 暂无专用力矩系数，通用系数仅用于初步状态检查
               id: 1
-              name: "L_low_foot"
+              name: "7507"
               num: 1
               pos_limit_enable: false
               pos_upper: 5

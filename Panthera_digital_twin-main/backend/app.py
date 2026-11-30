@@ -16,6 +16,8 @@ import logging
 import argparse
 import atexit
 import signal
+import tokenize
+import xml.etree.ElementTree as ET
 import yaml
 import numpy as np
 import pinocchio as pin
@@ -44,7 +46,7 @@ socketio = SocketIO(app, cors_allowed_origins="*", async_mode='threading')
 # ============== GLOBAL SETTINGS ==============
 CONTROL_FREQ = 200  # Hz - control loop frequency
 BROADCAST_FREQ = 30  # Hz - WebSocket broadcast frequency
-END_EFFECTOR_OFFSET = 0.07  # meters - offset from Link_6 origin to actual tool tip
+END_EFFECTOR_OFFSET = 0.0
 ARM_JOINT_COUNT = 6
 GRIPPER_JOINT_NAME = "gripper"
 GRIPPER_DEFAULT_TARGET = 0.0
@@ -65,7 +67,7 @@ script_state = {
 # Control state
 target_positions = [0.0] * 6
 target_velocity = 0.6
-max_torque = [14.0, 25.0, 25.0, 14.0, 5.0, 5.0]
+max_torque = [14.0, 33.0, 35.0, 14.0, 5.0, 5.0]
 reset_profile_active = False
 reset_profile_target = [0.0] * 6
 reset_profile_started_at = 0.0
@@ -935,7 +937,7 @@ def start_loops():
 
 # ============== Static Files ==============
 ARM_DESCRIPTION_PATH = os.path.join(os.path.dirname(__file__), '..', 'arm_description')
-PANTHERA_HT_PATH = os.path.join(os.path.dirname(__file__), '..', '..', 'panthera_python', 'Panthera-HT_description')
+PANTHERA_HT_PATH = os.path.join(SDK_PATH, 'Panthera-HT_description_V1.1.0')
 
 
 @app.route('/arm_description/<path:filename>')
@@ -944,9 +946,9 @@ def serve_arm_description(filename):
     return send_from_directory(ARM_DESCRIPTION_PATH, filename)
 
 
-@app.route('/Panthera-HT_description/<path:filename>')
+@app.route('/Panthera-HT_description_V1.1.0/<path:filename>')
 def serve_panthera_ht(filename):
-    """Serve files from Panthera-HT_description folder"""
+    """Serve the selected V1.1.0 robot description and meshes."""
     return send_from_directory(PANTHERA_HT_PATH, filename)
 
 
@@ -978,37 +980,30 @@ def get_config():
 
 @app.route('/api/arm_description_files')
 def get_arm_description_files():
-    """Get list of files in arm_description and Panthera-HT_description folders for auto-loading"""
-    files = {}
-
-    def scan_directory(path, prefix='', url_prefix=''):
-        """Recursively scan directory and build file list"""
-        for entry in os.scandir(path):
-            # These paths are browser URLs and file-map keys, including on Windows.
-            rel_path = f'{prefix}/{entry.name}' if prefix else entry.name
-            if entry.is_file():
-                url_path = rel_path
-                if url_prefix:
-                    url_path = f'{url_prefix}/{rel_path}'
-                files[rel_path] = url_path
-            elif entry.is_dir():
-                scan_directory(entry.path, rel_path, url_prefix)
-
+    """Publish only the configured follower URDF and its referenced meshes."""
     try:
-        # Scan arm_description
-        scan_directory(ARM_DESCRIPTION_PATH, url_prefix='/arm_description')
-        # Also scan Panthera-HT_description
-        scan_directory(PANTHERA_HT_PATH, url_prefix='/Panthera-HT_description')
-        return jsonify({
-            "success": True,
-            "files": files,
-            "base_url": "/arm_description"
-        })
+        urdf_path = os.path.abspath(URDF_PATH or os.path.join(
+            PANTHERA_HT_PATH, 'urdf', 'Panthera-HT_description_V1.1.0_follower.urdf'))
+        package_root = os.path.dirname(os.path.dirname(urdf_path))
+        package_name = os.path.basename(package_root)
+        if package_name != 'Panthera-HT_description_V1.1.0':
+            raise ValueError('This frontend requires the V1.1.0 robot package')
+        relative_paths = [os.path.relpath(urdf_path, package_root).replace('\\', '/')]
+        for mesh in ET.parse(urdf_path).getroot().findall('.//mesh'):
+            prefix = f'package://{package_name}/'
+            filename = mesh.get('filename', '')
+            if not filename.startswith(prefix):
+                raise ValueError(f'Unexpected mesh package: {filename}')
+            relative = filename[len(prefix):]
+            if not os.path.isfile(os.path.join(package_root, relative)):
+                raise FileNotFoundError(relative)
+            relative_paths.append(relative)
+        files = {f'{package_name}/{path}': f'/{package_name}/{path}'
+                 for path in relative_paths}
+        return jsonify(success=True, files=files, base_url=f'/{package_name}')
     except Exception as e:
-        return jsonify({
-            "success": False,
-            "error": str(e)
-        }), 500
+        return jsonify(success=False, error=str(e)), 500
+
 
 
 @app.route('/api/status')
@@ -1113,16 +1108,16 @@ def stop():
 import subprocess as _subprocess
 import contextlib
 import io
+from collections import deque
 _script_process = None
 _script_name = None
 _script_stop_event = threading.Event()  # signal to stop in-process script
 _backend_config_path = None  # set at startup
 SCRIPTS_DIR = os.path.normpath(os.path.join(os.path.dirname(__file__),
     '..', '..', 'panthera_python', 'scripts'))
-SCRIPT_LOG_DIR = os.path.join(os.path.dirname(__file__), 'logs')
-SCRIPT_LOG_PATH = os.path.join(SCRIPT_LOG_DIR, 'script_runner.log')
 _script_output_lock = threading.Lock()
 _SCRIPT_OUTPUT_LIMIT = 1000
+_script_output = deque(maxlen=_SCRIPT_OUTPUT_LIMIT)
 
 
 def shutdown_backend(reason='shutdown'):
@@ -1210,29 +1205,18 @@ def _append_script_output(text):
     text = str(text)
     if not text:
         return
-    os.makedirs(SCRIPT_LOG_DIR, exist_ok=True)
-    if not text.endswith('\n'):
-        text += '\n'
     with _script_output_lock:
-        with open(SCRIPT_LOG_PATH, 'a', encoding='utf-8', errors='replace') as log_file:
-            log_file.write(text)
-            log_file.flush()
+        _script_output.extend(text.splitlines())
 
 
 def _clear_script_output():
-    os.makedirs(SCRIPT_LOG_DIR, exist_ok=True)
     with _script_output_lock:
-        with open(SCRIPT_LOG_PATH, 'w', encoding='utf-8'):
-            pass
+        _script_output.clear()
 
 
 def _get_script_output():
-    if not os.path.exists(SCRIPT_LOG_PATH):
-        return []
     with _script_output_lock:
-        with open(SCRIPT_LOG_PATH, 'r', encoding='utf-8', errors='replace') as log_file:
-            lines = log_file.read().splitlines()
-    return lines[-_SCRIPT_OUTPUT_LIMIT:]
+        return list(_script_output)
 
 
 def _script_is_running():
@@ -1297,14 +1281,13 @@ def get_script_output():
         'success': True,
         'running': _script_is_running(),
         'current_script': _script_name,
-        'log_path': os.path.abspath(SCRIPT_LOG_PATH),
         'output': _get_script_output()
     })
 
 
 @app.route('/api/scripts/log', methods=['GET'])
 def get_script_log():
-    """Read captured script output directly from the log file."""
+    """Read temporary script output from memory; nothing is saved to disk."""
     lines = _get_script_output()
     return Response('\n'.join(lines), mimetype='text/plain; charset=utf-8')
 
@@ -1346,20 +1329,23 @@ def run_script():
     # ── Demo / simulation mode: subprocess with PantheraSim ──────────
     if demo_mode or robot is None:
         runner = os.path.join(os.path.dirname(__file__), 'run_script.py')
-        cmd = [sys.executable, runner, '--demo', script_name]
+        cmd = [sys.executable, runner, '--demo', '--config',
+               _backend_config_path or LOCAL_CONFIG_PATH, script_name]
         try:
-            log_file = open(SCRIPT_LOG_PATH, 'a', encoding='utf-8', buffering=1)
             _script_process = _subprocess.Popen(
                 cmd,
                 cwd=os.path.dirname(__file__),
-                stdout=log_file,
-                stderr=log_file,
+                stdout=_subprocess.PIPE,
+                stderr=_subprocess.STDOUT,
                 text=True,
+                encoding='utf-8',
+                errors='replace',
+                env={**os.environ, 'PYTHONIOENCODING': 'utf-8', 'PYTHONUNBUFFERED': '1'},
                 bufsize=1,
             )
             _script_name = script_name
             script_mode = True
-            threading.Thread(target=_watch_script_process, args=(_script_process, log_file), daemon=True).start()
+            threading.Thread(target=_watch_script_process, args=(_script_process,), daemon=True).start()
             return jsonify({'success': True, 'script': script_name, 'pid': _script_process.pid})
         except Exception as e:
             return jsonify({'success': False, 'error': str(e)}), 500
@@ -1382,21 +1368,20 @@ def run_script():
         return jsonify({'success': False, 'error': str(e)}), 500
 
 
-def _watch_script_process(process, log_file=None):
-    """Clear running state when a subprocess exits."""
+def _watch_script_process(process):
+    """Capture temporary output and clear running state when a subprocess exits."""
     global _script_process, _script_name, script_mode
 
     try:
+        for line in process.stdout:
+            _append_script_output(line)
         return_code = process.wait()
         _append_script_output(f"[ScriptRunner] Script exited with code {return_code}")
     except Exception as e:
         _append_script_output(f"[ScriptRunner] Process watcher error: {e}")
     finally:
-        if log_file:
-            try:
-                log_file.close()
-            except Exception:
-                pass
+        if process.stdout:
+            process.stdout.close()
         if _script_process is process:
             _script_process = None
             _script_name = None
@@ -1584,7 +1569,7 @@ def _run_script_in_thread(script_path):
             setattr(_ScriptPantheraProxy, attr_name, staticmethod(attr))
 
     try:
-        with open(script_path) as f:
+        with tokenize.open(script_path) as f:
             code = compile(f.read(), script_path, 'exec')
         exec_globals = {'__name__': '__main__', '__file__': script_path}
         capture = _ScriptOutputCapture(sys.stdout)
@@ -2387,32 +2372,39 @@ if __name__ == '__main__':
                         help='Server port (default: 5000)')
     args = parser.parse_args()
 
+    FRONTEND_DIR = os.path.abspath(os.path.join(
+        os.path.dirname(__file__), '..', 'frontend', 'dist'))
+    if not os.path.isfile(os.path.join(FRONTEND_DIR, 'index.html')):
+        raise RuntimeError('Build the frontend with npm run build before starting app.py')
+    app.static_folder = FRONTEND_DIR
+
     demo_mode = args.demo
 
     print("=" * 50)
     print("Digital Twin Backend Server")
     print("=" * 50)
 
-    # Load configuration
     config_path = args.config
     if not os.path.isabs(config_path):
         config_path = os.path.join(os.getcwd(), config_path)
     _backend_config_path = config_path
 
     print(f"\n1. Loading configuration from: {config_path}")
-    try:
-        load_config(config_path)
-    except Exception as e:
-        print(f"Failed to load config: {e}")
-        print("Using default joint configuration")
-        JOINT_CONFIG = [
-            {"name": f"Joint {i+1}", "index": i, "min": -3.14, "max": 3.14}
-            for i in range(6)
-        ]
+    load_config(config_path)
+    # Validate the configured model before opening the serial connection.
+    v1_model = pin.buildModelFromUrdf(URDF_PATH)
+    frame_name = robot_config['urdf']['end_effector_link']
+    if (v1_model.nq != ARM_JOINT_COUNT or v1_model.nv != ARM_JOINT_COUNT
+            or not v1_model.existFrame(frame_name)):
+        raise RuntimeError('Invalid control model: expected six arm joints and the configured TCP')
 
     # Initialize robot
     print("\n2. Initializing robot...")
+    if demo_mode:
+        os.environ['PANTHERA_BACKEND_URL'] = f'http://127.0.0.1:{args.port}'
     init_robot(config_path)
+    if robot is None or demo_mode != args.demo:
+        raise RuntimeError('Robot initialization failed; backend was not started')
 
     # Start control loops
     print("\n3. Starting control loops...")

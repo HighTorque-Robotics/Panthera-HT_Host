@@ -40,6 +40,8 @@ The interface is divided into left and right areas after startup:
 
 ### 1. Prepare The Environment
 
+#### Ubuntu Installation
+
 Use Ubuntu 20/22/24, and install Miniconda or Anaconda first.
 
 First make the scripts executable:
@@ -70,6 +72,65 @@ npm audit fix --force
 
 `./install.sh` only installs digital-twin dependencies and builds the frontend. `./install_oneclick.sh` creates/updates the `panthera` environment and installs the robot SDK plus digital-twin dependencies.
 
+#### Windows Installation
+
+First configure the basic `panthera` Conda environment according to the Windows robot SDK instructions. Confirm that the SDK's `0_robot_get_state.py` can read real robot state in that environment. The Windows motor SDK must already be installed and verified.
+
+Then open PowerShell, enter this repository's root directory, and manually install the host dependencies:
+
+```powershell
+# Replace with the actual Host repository directory
+cd "..\path\to\Panthera-HT_Host"
+conda activate panthera
+
+# Install backend dependencies
+python -m pip install -r .\Panthera_digital_twin-main\backend\requirements.txt
+
+# Install Node.js/npm (skip if usable versions are already installed)
+conda install -n panthera -c conda-forge nodejs -y
+
+# Install frontend dependencies and build the page
+cd .\Panthera_digital_twin-main\frontend
+npm.cmd install
+npm.cmd run build
+cd ..\..
+```
+
+Live mode uses this repository's `panthera_python/robot_param/Follower.yaml`. Its `robot` section must include both `name` and `robot_name`. In the referenced `motor_param/6dof_Panthera_params_follower.yaml`, set `Serial_Type: "COM"` and replace `COM7` in `Serial_Ports: ["COM7"]` with the communication board's actual port.
+
+After installation, follow the Windows instructions under [Start The Backend](#3-start-the-backend), then open `http://localhost:5000`. A separate frontend development server is not required.
+
+#### Switching Between Ubuntu And Windows
+
+Once both platforms have the `panthera` environment, the robot SDK for that platform, and this Host project's dependencies configured, switching platforms with the same robot mainly requires updating the serial settings under `robot` in `panthera_python/robot_param/motor_param/6dof_Panthera_params_follower.yaml`.
+
+Windows (replace `COM7` with the communication board's actual port):
+
+```yaml
+  Serial_Type: "COM"
+  Serial_Ports: ["COM7"]
+```
+
+Ubuntu (`Serial_Ports` is not needed; comment out the existing entry when switching from Windows):
+
+```yaml
+  Serial_Type: "/dev/ttyACM"
+```
+
+On Ubuntu, make sure the current user has permission to access the serial device. Restart the backend after changing the configuration. On Windows, run `python app.py` from the `backend` directory; on Ubuntu, run `./backend.sh` from the repository root.
+
+If both platforms share the same project directory, native components in `node_modules` cannot be reused across platforms. After switching, reinstall and build the frontend in `Panthera_digital_twin-main/frontend`:
+
+```text
+# Windows PowerShell
+npm.cmd install
+npm.cmd run build
+
+# Ubuntu
+npm install
+npm run build
+```
+
 ### 2. Check The Real Robot Connection
 
 Before starting live mode, confirm that:
@@ -80,6 +141,8 @@ Before starting live mode, confirm that:
 - `0_robot_get_state.py` can read robot state correctly in the `panthera` environment.
 
 ### 3. Start The Backend
+
+#### Ubuntu
 
 Open a new terminal and start the live backend, which uses local port `5000` by default. After startup, the robot joints will be locked:
 
@@ -97,6 +160,22 @@ If no real robot is connected and you only want to learn the UI or debug the fro
 
 ```bash
 ./backend.sh --demo
+```
+
+#### Windows
+
+In PowerShell, start from the repository root, activate the `panthera` environment, and enter the `backend` directory. Start the backend with Python; the `.sh` scripts are not required:
+
+```powershell
+conda activate panthera
+cd .\Panthera_digital_twin-main\backend
+python app.py
+```
+
+This loads the repository's `panthera_python/robot_param/Follower.yaml` and runs in live mode on port `5000` by default. For Demo mode, stop the live backend first, then run from the same directory:
+
+```powershell
+python app.py --demo
 ```
 
 ### 4. Open The Page
